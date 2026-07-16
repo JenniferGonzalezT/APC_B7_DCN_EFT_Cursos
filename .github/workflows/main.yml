@@ -1,0 +1,136 @@
+# =============================================================================
+# WORKFLOW DE INTEGRACIÓN Y DESPLIEGUE CONTINUO (CI/CD) MONOREPO
+# Proyecto: Sistema de Gestión de Inscripciones Cloud Native
+# Infraestructura: AWS EC2, Amazon S3, EFS, Oracle Cloud (Wallet), RabbitMQ
+# =============================================================================
+
+name: CI/CD Pipeline - Monorepo Cloud Native
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      # -------------------------------------------------------------------------
+      # PASO 1: Descargar el código del repositorio monorepo
+      # -------------------------------------------------------------------------
+      - name: Checkout repository
+        uses: actions/checkout@v3
+
+      # -------------------------------------------------------------------------
+      # PASO 2: Configurar el entorno de ejecución con Java 21
+      # -------------------------------------------------------------------------
+      - name: Set up JDK 21
+        uses: actions/setup-java@v3
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: maven
+
+      # -------------------------------------------------------------------------
+      # PASO 3: Dar permisos de ejecución a los Maven Wrappers
+      # -------------------------------------------------------------------------
+      - name: Dar permisos a Maven Wrappers
+        run: |
+          chmod +x ms-bff-cursos/mvnw
+          chmod +x ms-worker-inscripciones/mvnw
+
+      # -------------------------------------------------------------------------
+      # PASO 4: Compilar ambos microservicios secuencialmente
+      # -------------------------------------------------------------------------
+      - name: Compilar Microservicio BFF Cursos
+        working-directory: ./ms-bff-cursos
+        run: ./mvnw clean package -DskipTests
+
+      - name: Compilar Microservicio Worker Inscripciones
+        working-directory: ./ms-worker-inscripciones
+        run: ./mvnw clean package -DskipTests
+
+      # -------------------------------------------------------------------------
+      # PASO 5: Autenticarse en Docker Hub
+      # -------------------------------------------------------------------------
+      - name: Log in to DockerHub
+        uses: docker/login-action@v2
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # -------------------------------------------------------------------------
+      # PASO 6: Construir y Subir (Push) las DOS imágenes de Docker
+      # -------------------------------------------------------------------------
+      - name: Build and Push Docker Images
+        run: |
+          # Imagen del BFF
+          docker build -t ${{ secrets.DOCKERHUB_USERNAME }}/ms-bff-cursos:latest ./ms-bff-cursos
+          docker push ${{ secrets.DOCKERHUB_USERNAME }}/ms-bff-cursos:latest
+          
+          # Imagen del Worker
+          docker build -t ${{ secrets.DOCKERHUB_USERNAME }}/ms-worker-inscripciones:latest ./ms-worker-inscripciones
+          docker push ${{ secrets.DOCKERHUB_USERNAME }}/ms-worker-inscripciones:latest
+
+      # -------------------------------------------------------------------------
+      # PASO 7: Inyectar la Llave SSH Privada para acceder a la EC2
+      # -------------------------------------------------------------------------
+      - name: Add SSH Key
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.EC2_SSH_KEY }}" > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+
+      # -------------------------------------------------------------------------
+      # PASO 8: Conexión SSH a la EC2 y Despliegue Dual
+      # -------------------------------------------------------------------------
+      - name: SSH commands to deploy
+        run: |
+          ssh -i ~/.ssh/id_rsa -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null ${{ secrets.USER_SERVER }}@${{ secrets.EC2_HOST }} << 'EOF'
+            
+            # 1. Autenticar la máquina EC2 en DockerHub
+            echo ${{ secrets.DOCKERHUB_TOKEN }} | docker login -u ${{ secrets.DOCKERHUB_USERNAME }} --password-stdin
+            
+            # 2. Descargar las versiones más recientes
+            docker pull ${{ secrets.DOCKERHUB_USERNAME }}/ms-bff-cursos:latest
+            docker pull ${{ secrets.DOCKERHUB_USERNAME }}/ms-worker-inscripciones:latest
+            
+            # 3. Limpieza preventiva
+            docker stop ms-bff-cursos ms-worker-inscripciones || true
+            docker rm ms-bff-cursos ms-worker-inscripciones || true
+            
+            # 4. Desplegar el BFF (Sin AWS S3 y sin EFS, solo Oracle y RabbitMQ)
+            docker run -d --name ms-bff-cursos \
+              -p 8080:8080 \
+              --network rabbitmq_default \
+              -e DB_TNS_NAME="${{ secrets.DB_TNS_NAME }}" \
+              -e DB_USERNAME="${{ secrets.DB_USERNAME }}" \
+              -e DB_PASSWORD="${{ secrets.DB_PASSWORD }}" \
+              -e WALLET_PATH="/app/wallet" \
+              -e RABBITMQ_USER="${{ secrets.RABBITMQ_USER }}" \
+              -e RABBITMQ_PASS="${{ secrets.RABBITMQ_PASS }}" \
+              -e RABBITMQ_HOST="rabbitmq-cloud" \
+              -v /opt/oracle/wallet:/app/wallet \
+              ${{ secrets.DOCKERHUB_USERNAME }}/ms-bff-cursos:latest
+
+            # 5. Desplegar el Worker (Con Oracle, S3, EFS y RabbitMQ)
+            docker run -d --name ms-worker-inscripciones \
+              -p 8081:8081 \
+              --network rabbitmq_default \
+              -e DB_TNS_NAME="${{ secrets.DB_TNS_NAME }}" \
+              -e DB_USERNAME="${{ secrets.DB_USERNAME }}" \
+              -e DB_PASSWORD="${{ secrets.DB_PASSWORD }}" \
+              -e WALLET_PATH="/app/wallet" \
+              -e APP_AWS_ACCESS_KEY_ID="${{ secrets.AWS_ACCESS_KEY_ID }}" \
+              -e APP_AWS_SECRET_ACCESS_KEY="${{ secrets.AWS_SECRET_ACCESS_KEY }}" \
+              -e APP_AWS_SESSION_TOKEN="${{ secrets.AWS_SESSION_TOKEN }}" \
+              -e RABBITMQ_USER="${{ secrets.RABBITMQ_USER }}" \
+              -e RABBITMQ_PASS="${{ secrets.RABBITMQ_PASS }}" \
+              -e RABBITMQ_HOST="rabbitmq-cloud" \
+              -e APP_EFS_PATH="/app/efs" \
+              -v /opt/oracle/wallet:/app/wallet \
+              -v /mnt/efs:/app/efs \
+              ${{ secrets.DOCKERHUB_USERNAME }}/ms-worker-inscripciones:latest
+          EOF

@@ -1,0 +1,45 @@
+package com.duoc.inscripciones.config;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import software.amazon.awssdk.auth.credentials.AwsSessionCredentials;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.s3.S3Client;
+
+@Configuration
+public class AwsConfig {
+
+    // Inyectamos los valores declarados en el application.properties
+    @Value("${app.aws.access-key}")
+    private String accessKey;
+
+    @Value("${app.aws.secret-key}")
+    private String secretKey;
+
+    @Value("${app.aws.session-token}")
+    private String sessionToken;
+
+    @Value("${app.aws.region}")
+    private String region;
+
+    /**
+     * Define el Bean de S3Client que usará toda nuestra aplicación de manera centralizada.
+     * Al proveer explícitamente AwsSessionCredentials, soportamos el token temporal de AWS Academy.
+     */
+    @Bean
+    public S3Client s3Client() {
+        // Creamos las credenciales con soporte para Session Token
+        AwsSessionCredentials credentials = AwsSessionCredentials.create(
+                accessKey, 
+                secretKey, 
+                sessionToken
+        );
+
+        return S3Client.builder()
+                .region(Region.of(region))
+                .credentialsProvider(StaticCredentialsProvider.create(credentials))
+                .build();
+    }
+}

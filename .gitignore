@@ -1,0 +1,51 @@
+# ==========================================
+# Archivos de Compilación (Maven / Java)
+# ==========================================
+HELP.md
+**/target/
+**/bin/
+**/*.class
+**/*.jar
+**/*.war
+**/*.ear
+
+# Excepción: Permitimos el wrapper de Maven para que el Pipeline funcione
+!**/mvnw
+!**/mvnw.cmd
+**/.mvn/wrapper/maven-wrapper.jar
+
+# ==========================================
+# Archivos de Configuración del IDE (Entorno)
+# ==========================================
+### STS / Eclipse ###
+**/.apt_generated
+**/.classpath
+**/.factorypath
+**/.project
+**/.settings/
+**/.springBeans
+**/.sts4-cache
+
+# IntelliJ IDEA
+**/.idea/
+**/*.iws
+**/*.iml
+**/*.ipr
+
+# NetBeans
+**/nbproject/private/
+**/nbbuild/
+**/dist/
+**/nbdist/
+**/.nb-gradle/
+**/build/
+
+# VS Code
+**/.vscode/
+
+# ==========================================
+# Sistema Operativo y Almacenamiento Temporal
+# ==========================================
+**/.DS_Store
+**/Thumbs.db
+**/target/efs/
